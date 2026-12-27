@@ -5,18 +5,15 @@ from unittest import mock
 import pytest
 from django.apps import apps
 from django.contrib.staticfiles import finders
-from django.test import Client, override_settings
+from django.test import Client
 from django.urls import reverse
+from dynamic_preferences.registries import global_preferences_registry
 
 from ephios.core.forms.users import GroupForm
 from ephios.core.models import UserProfile
 from ephios.core.plugins import get_all_plugins
 from ephios.core.signals import register_group_permission_fields
 from ephios_map.config import (
-    DEFAULT_MAP_CENTER,
-    DEFAULT_MAP_TILE_ATTRIBUTION,
-    DEFAULT_MAP_TILE_URL,
-    DEFAULT_MAP_ZOOM,
     get_vehicles_models,
     is_vehicles_enabled,
     map_default_center,
@@ -24,6 +21,13 @@ from ephios_map.config import (
     map_tile_attribution,
     map_tile_origin,
     map_tile_url,
+)
+from ephios_map.dynamic_preferences_registry import (
+    DEFAULT_MAP_LATITUDE,
+    DEFAULT_MAP_LONGITUDE,
+    DEFAULT_MAP_TILE_ATTRIBUTION,
+    DEFAULT_MAP_TILE_URL,
+    DEFAULT_MAP_ZOOM,
 )
 from ephios_map.views import moment, point
 from tests.conftest import enabled_plugins
@@ -51,30 +55,112 @@ def test_leaflet_and_map_static_assets_are_bundled():
         assert finders.find(asset) is not None, f"Missing static asset: {asset}"
 
 
-def test_default_and_custom_map_config_and_csp_origin():
+@pytest.mark.django_db
+def test_default_and_custom_map_preferences_and_csp_origin():
     assert map_tile_url() == DEFAULT_MAP_TILE_URL
     assert map_tile_attribution() == DEFAULT_MAP_TILE_ATTRIBUTION
-    assert map_default_center() == DEFAULT_MAP_CENTER
+    assert map_default_center() == (DEFAULT_MAP_LATITUDE, DEFAULT_MAP_LONGITUDE)
     assert map_default_zoom() == DEFAULT_MAP_ZOOM
     assert map_tile_origin() == "https://tile.openstreetmap.org"
 
-    with override_settings(
-        EPHIOS_MAP_TILE_URL="https://tiles.example.org:8443/topo/{z}/{x}/{y}.png",
-        EPHIOS_MAP_TILE_ATTRIBUTION="© Example",
-        EPHIOS_MAP_DEFAULT_CENTER=(52.52, 13.405),
-        EPHIOS_MAP_DEFAULT_ZOOM=9,
-    ):
-        assert map_tile_url() == "https://tiles.example.org:8443/topo/{z}/{x}/{y}.png"
-        assert map_tile_attribution() == "© Example"
-        assert map_default_center() == (52.52, 13.405)
-        assert map_default_zoom() == 9
-        assert map_tile_origin() == "https://tiles.example.org:8443"
+    preferences = global_preferences_registry.manager()
+    preferences["map__tile_url"] = "https://tiles.example.org:8443/topo/{z}/{x}/{y}.png"
+    preferences["map__tile_attribution"] = "© Example"
+    preferences["map__default_latitude"] = 52.52
+    preferences["map__default_longitude"] = 13.405
+    preferences["map__default_zoom"] = 9
+
+    assert map_tile_url() == "https://tiles.example.org:8443/topo/{z}/{x}/{y}.png"
+    assert map_tile_attribution() == "© Example"
+    assert map_default_center() == (52.52, 13.405)
+    assert map_default_zoom() == 9
+    assert map_tile_origin() == "https://tiles.example.org:8443"
 
     assert (
         map_tile_origin("https://{s}.tile.example.org/{z}/{x}/{y}.png")
         == "https://*.tile.example.org"
     )
     assert map_tile_origin("/tiles/{z}/{x}/{y}.png") == ""
+
+
+@pytest.mark.django_db
+def test_map_settings_view_and_settings_section_standalone():
+    regular = UserProfile.objects.create(email="regular@example.test", display_name="Regular")
+    staff = UserProfile.objects.create(
+        email="staff@example.test", display_name="Staff", is_staff=True
+    )
+    client = Client()
+    settings_url = reverse("map:settings")
+
+    with enabled_plugins("ephios_map"):
+        # Anonymous users are redirected to login.
+        assert client.get(settings_url).status_code == 302
+
+        # Non-staff users cannot access map settings and do not see the settings section link.
+        client.force_login(regular)
+        assert client.get(settings_url).status_code == 403
+        personal_settings = client.get(reverse("core:settings_personal_data"))
+        assert personal_settings.status_code == 200
+        assert settings_url.encode() not in personal_settings.content
+
+        # Staff users see the Map section in Settings -> Management and can load the form.
+        client.force_login(staff)
+        instance_settings = client.get(reverse("core:settings_instance"))
+        assert instance_settings.status_code == 200
+        assert settings_url.encode() in instance_settings.content
+
+        response = client.get(settings_url)
+        assert response.status_code == 200
+        for field_name in (
+            "map__tile_url",
+            "map__tile_attribution",
+            "map__default_latitude",
+            "map__default_longitude",
+            "map__default_zoom",
+        ):
+            assert f'name="{field_name}"'.encode() in response.content
+
+        # Staff can update preferences via the stock settings form.
+        post_response = client.post(
+            settings_url,
+            {
+                "map__tile_url": (
+                    "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png"
+                ),
+                "map__tile_attribution": "© Kartverket",
+                "map__default_latitude": "59.9139",
+                "map__default_longitude": "10.7522",
+                "map__default_zoom": "10",
+            },
+        )
+        assert post_response.status_code == 302
+        assert post_response["Location"] == settings_url
+
+        preferences = global_preferences_registry.manager()
+        assert (
+            preferences["map__tile_url"]
+            == "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png"
+        )
+        assert preferences["map__tile_attribution"] == "© Kartverket"
+        assert preferences["map__default_latitude"] == 59.9139
+        assert preferences["map__default_longitude"] == 10.7522
+        assert preferences["map__default_zoom"] == 10
+        assert map_default_center() == (59.9139, 10.7522)
+        assert map_default_zoom() == 10
+
+        # Out-of-range latitude or zoom fails form validation without overwriting saved values.
+        invalid_response = client.post(
+            settings_url,
+            {
+                "map__tile_url": "https://tiles.example.org/{z}/{x}/{y}.png",
+                "map__tile_attribution": "",
+                "map__default_latitude": "999",
+                "map__default_longitude": "10.0",
+                "map__default_zoom": "25",
+            },
+        )
+        assert invalid_response.status_code == 200
+        assert map_default_zoom() == 10
 
 
 def test_moment_and_point_helpers():
@@ -164,3 +250,6 @@ def test_graceful_behavior_when_map_plugin_disabled():
         home = client.get("/")
         assert home.status_code == 200
         assert reverse("map:map").encode() not in home.content
+        instance_settings = client.get(reverse("core:settings_instance"))
+        assert instance_settings.status_code == 200
+        assert reverse("map:settings").encode() not in instance_settings.content

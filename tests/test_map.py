@@ -6,6 +6,7 @@ from django.contrib.auth.models import Group
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone, translation
+from dynamic_preferences.registries import global_preferences_registry
 from guardian.shortcuts import assign_perm
 
 from ephios.core.forms.users import GroupForm
@@ -40,6 +41,9 @@ class MapTests(TestCase):
         cls.booker.groups.add(group)
 
         cls.viewer = UserProfile.objects.create(email="viewer@example.test", display_name="Viewer")
+        cls.staff = UserProfile.objects.create(
+            email="staff@example.test", display_name="Staff", is_staff=True
+        )
         cls.car = Vehicle.objects.create(
             name="Vehicle 51",
             type=Vehicle.CAR,
@@ -95,19 +99,28 @@ class MapTests(TestCase):
         self.assertIn("https://tile.openstreetmap.org", page["Content-Security-Policy"])
         self.assertNotIn("tile.openstreetmap.org", self.client.get("/")["Content-Security-Policy"])
 
-    def test_custom_map_settings_and_dynamic_csp(self):
-        self.client.force_login(self.booker)
-        with (
-            override_settings(
-                EPHIOS_MAP_TILE_URL=(
+    def test_custom_map_preferences_via_settings_view_and_dynamic_csp(self):
+        settings_url = reverse("map:settings")
+        self.client.force_login(self.staff)
+        instance_settings = self.client.get(reverse("core:settings_instance"))
+        self.assertContains(instance_settings, settings_url)
+
+        post_response = self.client.post(
+            settings_url,
+            {
+                "map__tile_url": (
                     "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png"
                 ),
-                EPHIOS_MAP_TILE_ATTRIBUTION="© Kartverket",
-                EPHIOS_MAP_DEFAULT_CENTER=(59.9139, 10.7522),
-                EPHIOS_MAP_DEFAULT_ZOOM=10,
-            ),
-            translation.override("de"),
-        ):
+                "map__tile_attribution": "© Kartverket",
+                "map__default_latitude": "59.9139",
+                "map__default_longitude": "10.7522",
+                "map__default_zoom": "10",
+            },
+        )
+        self.assertRedirects(post_response, settings_url)
+
+        self.client.force_login(self.booker)
+        with translation.override("de"):
             page = self.client.get(reverse("map:map"))
             self.assertContains(page, 'data-tiles-url="https://cache.kartverket.no/')
             self.assertContains(page, 'data-tiles-attribution="© Kartverket"')
@@ -118,9 +131,10 @@ class MapTests(TestCase):
             self.assertNotIn("tile.openstreetmap.org", page["Content-Security-Policy"])
             self.assertNotIn("cache.kartverket.no", self.client.get("/")["Content-Security-Policy"])
 
-        with override_settings(EPHIOS_MAP_TILE_URL="https://{s}.tiles.example.test/{z}/{x}/{y}.png"):
-            page = self.client.get(reverse("map:map"))
-            self.assertIn("https://*.tiles.example.test", page["Content-Security-Policy"])
+        preferences = global_preferences_registry.manager()
+        preferences["map__tile_url"] = "https://{s}.tiles.example.test/{z}/{x}/{y}.png"
+        page = self.client.get(reverse("map:map"))
+        self.assertIn("https://*.tiles.example.test", page["Content-Security-Policy"])
 
     def test_the_feed_has_each_visible_vehicles_position_and_track(self):
         now = timezone.now()
@@ -261,3 +275,8 @@ class MapTests(TestCase):
                     self.client.get(reverse("core:group_add")),
                     'name="vehicle_position_view"',
                 )
+                instance_settings = self.client.get(reverse("core:settings_instance"))
+                if "ephios_map" in plugins:
+                    self.assertContains(instance_settings, reverse("map:settings"))
+                else:
+                    self.assertNotContains(instance_settings, reverse("map:settings"))

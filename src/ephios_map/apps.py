@@ -9,7 +9,6 @@ class PluginApp(PluginConfig):
 
     class EphiosPluginMeta:
         name = _("Map")
-        permission_heading = _("Other")
         author = "Laksevåg Røde Kors"
         description = _("This plugin shows where the vehicles are and the tracks they drove.")
 

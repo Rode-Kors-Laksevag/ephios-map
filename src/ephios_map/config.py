@@ -1,14 +1,9 @@
 from urllib.parse import urlsplit
 
 from django.apps import apps
-from django.conf import settings
+from dynamic_preferences.registries import global_preferences_registry
 
 from ephios.core.plugins import is_receiver_path_enabled
-
-DEFAULT_MAP_TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-DEFAULT_MAP_TILE_ATTRIBUTION = "© OpenStreetMap contributors"
-DEFAULT_MAP_CENTER = (51.1657, 10.4515)
-DEFAULT_MAP_ZOOM = 12
 
 
 def is_map_enabled():
@@ -31,20 +26,20 @@ def get_vehicles_models():
 
 
 def map_tile_url():
-    return getattr(settings, "EPHIOS_MAP_TILE_URL", DEFAULT_MAP_TILE_URL)
+    return global_preferences_registry.manager()["map__tile_url"]
 
 
 def map_tile_attribution():
-    return getattr(settings, "EPHIOS_MAP_TILE_ATTRIBUTION", DEFAULT_MAP_TILE_ATTRIBUTION)
+    return global_preferences_registry.manager()["map__tile_attribution"]
 
 
 def map_default_center():
-    center = getattr(settings, "EPHIOS_MAP_DEFAULT_CENTER", DEFAULT_MAP_CENTER)
-    return float(center[0]), float(center[1])
+    preferences = global_preferences_registry.manager()
+    return float(preferences["map__default_latitude"]), float(preferences["map__default_longitude"])
 
 
 def map_default_zoom():
-    return int(getattr(settings, "EPHIOS_MAP_DEFAULT_ZOOM", DEFAULT_MAP_ZOOM))
+    return int(global_preferences_registry.manager()["map__default_zoom"])
 
 
 def map_tile_origin(url=None):

@@ -10,8 +10,8 @@ Live **Vehicle Positions & Route Tracks Map** plugin for stock [ephios](https://
 - **Time range & vehicle filtering**: Filter displayed tracks by time window (last hour, 6 hours, 24 hours, or 7 days; clamped server-side to 8 days) and toggle individual vehicle tracks on/off.
 - **JSON telemetry feed (`/map/positions/`)**: Authenticated, permission-checked endpoint returning latest coordinates and track points for all vehicles visible to the user.
 - **Dedicated position permission**: Exposes a **Can view vehicle locations** (`vehicles.view_position_vehicle`) permission field on ephios groups, separate from general vehicle visibility (`vehicles.view_vehicle`).
-- **CSP-compliant configurable tiles**: Map tile server URL, attribution, default center, and zoom level are configurable via Django settings; the view's `Content-Security-Policy` `img-src` directive is automatically updated with the configured tile origin (including `{s}` subdomain wildcards).
-- **Graceful standalone behavior**: Can be installed, migrated, and checked on pure stock `ephios >= 0.27` even if `ephios-vehicles` is not installed or disabled—the navigation link and group permission field stay hidden, and map views return HTTP 404 until `ephios-vehicles` is installed and enabled.
+- **Stock Settings UI & dynamic CSP**: Map tile server URL, attribution, default latitude/longitude, and default zoom level are configured directly in **Settings -> Management -> Map** (`/map/settings/`) via `django-dynamic-preferences`; the map view's `Content-Security-Policy` `img-src` directive is automatically updated with the configured tile origin (including `{s}` subdomain wildcards).
+- **Graceful standalone behavior**: Can be installed, migrated, and checked on pure stock `ephios >= 0.27` even if `ephios-vehicles` is not installed or disabled—map preferences remain configurable by staff under **Settings -> Management -> Map**, while the navigation link and group permission field stay hidden and `/map/` views return HTTP 404 until `ephios-vehicles` is installed and enabled.
 
 ## Installation
 
@@ -23,31 +23,33 @@ pip install ephios-vehicles ephios-map
 
 Ephios discovers the plugin automatically via the `ephios.plugins` entry point (`ephios_map = "ephios_map.apps.PluginApp"`). No edits to `ephios.settings`, `INSTALLED_APPS`, `MIDDLEWARE`, or `urls.py` are required.
 
-Enable both **Vehicle Management** (`ephios_vehicles`) and **Map** (`ephios_map`) under **Settings -> Instance -> Enabled plugins**.
+Enable both **Vehicle Management** (`ephios_vehicles`) and **Map** (`ephios_map`) under **Settings -> Management -> General -> Enabled plugins**.
 
 Then grant groups the **Can view vehicle locations** permission (in addition to **Can view vehicles and bookings**) under **Groups**.
 
 ## Configuration
 
-All map display settings are optional Django settings (for example in your local settings module or environment wrapper):
+Staff users can configure all map display preferences in the ephios web interface under **Settings -> Management -> Map** (`/map/settings/`). No `settings.py` edits or environment variables are needed.
 
-| Setting | Default | Description |
+All settings are registered as global `django-dynamic-preferences` under section `map`:
+
+| Preference | Default | Description |
 | --- | --- | --- |
-| `EPHIOS_MAP_TILE_URL` | `"https://tile.openstreetmap.org/{z}/{x}/{y}.png"` | Slippy-map XYZ/WMTS tile template URL passed to Leaflet's `L.tileLayer()`. Its origin is automatically added to the view's CSP `img-src` header (with `{s}` translated to `*`). |
-| `EPHIOS_MAP_TILE_ATTRIBUTION` | `"© OpenStreetMap contributors"` | Map attribution text shown in the Leaflet attribution control. |
-| `EPHIOS_MAP_DEFAULT_CENTER` | `(51.1657, 10.4515)` | Initial `(latitude, longitude)` center of the map. |
-| `EPHIOS_MAP_DEFAULT_ZOOM` | `12` | Initial Leaflet zoom level. |
+| `map__tile_url` | `"https://tile.openstreetmap.org/{z}/{x}/{y}.png"` | Slippy-map XYZ/WMTS tile template URL passed to Leaflet's `L.tileLayer()`. Its origin is automatically added to the view's CSP `img-src` header (with `{s}` translated to `*`). |
+| `map__tile_attribution` | `"© OpenStreetMap contributors"` | Map attribution text shown in the Leaflet attribution control. |
+| `map__default_latitude` | `51.1657` | Initial center latitude of the map (`-90` to `90`). |
+| `map__default_longitude` | `10.4515` | Initial center longitude of the map (`-180` to `180`). |
+| `map__default_zoom` | `12` | Initial Leaflet zoom level (`0` to `18`). |
 
 ### Example: Norwegian topographic tiles (Kartverket)
 
-```python
-EPHIOS_MAP_TILE_URL = (
-    "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png"
-)
-EPHIOS_MAP_TILE_ATTRIBUTION = "© Kartverket"
-EPHIOS_MAP_DEFAULT_CENTER = (59.9139, 10.7522)
-EPHIOS_MAP_DEFAULT_ZOOM = 12
-```
+Under **Settings -> Management -> Map**, set:
+
+- **Tile URL**: `https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png`
+- **Tile attribution**: `© Kartverket`
+- **Default latitude**: `59.9139`
+- **Default longitude**: `10.7522`
+- **Default zoom**: `12`
 
 ## Compatibility
 

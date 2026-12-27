@@ -1,12 +1,16 @@
 from datetime import UTC, datetime, timedelta
 
 from csp.decorators import csp_update
+from django.contrib.messages.views import SuccessMessageMixin
 from django.http import Http404, JsonResponse
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.functional import cached_property
-from django.views.generic import TemplateView
+from django.utils.translation import gettext_lazy as _
+from django.views.generic import FormView, TemplateView
+from dynamic_preferences.forms import global_preference_form_builder
 
-from ephios.extra.mixins import CustomPermissionRequiredMixin
+from ephios.extra.mixins import CustomPermissionRequiredMixin, StaffRequiredMixin
 
 from ephios_map.config import (
     get_vehicles_models,
@@ -33,6 +37,21 @@ def point(reading):
     if reading is None:
         return None
     return [reading.latitude, reading.longitude, round(reading.recorded_at.timestamp() * 1000)]
+
+
+class MapSettingsView(StaffRequiredMixin, SuccessMessageMixin, FormView):
+    template_name = "map/settings.html"
+    success_message = _("Settings saved successfully.")
+
+    def get_form_class(self):
+        return global_preference_form_builder(section="map")
+
+    def form_valid(self, form):
+        form.update_preferences()
+        return super().form_valid(form)
+
+    def get_success_url(self):
+        return reverse("map:settings")
 
 
 class MapView(CustomPermissionRequiredMixin, TemplateView):
