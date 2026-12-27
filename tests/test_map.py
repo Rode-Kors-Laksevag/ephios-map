@@ -112,9 +112,13 @@ class MapTests(TestCase):
                     "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png"
                 ),
                 "map__tile_attribution": "© Kartverket",
+                "map__sea_tile_url": "",
                 "map__default_latitude": "59.9139",
                 "map__default_longitude": "10.7522",
                 "map__default_zoom": "10",
+                "map__geozone_latitude": "",
+                "map__geozone_longitude": "",
+                "map__geozone_radius_meters": "300",
             },
         )
         self.assertRedirects(post_response, settings_url)
@@ -280,3 +284,41 @@ class MapTests(TestCase):
                     self.assertContains(instance_settings, reverse("map:settings"))
                 else:
                     self.assertNotContains(instance_settings, reverse("map:settings"))
+
+    def test_geozone_monitoring_noop_when_unconfigured_and_reports_when_configured(self):
+        from ephios_map.signals import report_vehicles
+
+        now = timezone.now()
+        self.car.fuel = 10
+        self.car.fuel_limit = 25
+        self.car.save(update_fields=["fuel", "fuel_limit"])
+        fix(self.car.sender, now, 60.5, 5.5)
+
+        # Unconfigured geozone is always a no-op (even without ephios-deviations).
+        report_vehicles(None)
+
+        try:
+            from ephios_deviations.models import Deviation
+        except ImportError:
+            return
+
+        preferences = global_preferences_registry.manager()
+        self.addCleanup(preferences.__setitem__, "map__geozone_latitude", "")
+        self.addCleanup(preferences.__setitem__, "map__geozone_longitude", "")
+        self.addCleanup(preferences.__setitem__, "map__geozone_radius_meters", 300)
+        preferences["map__geozone_latitude"] = "60.387"
+        preferences["map__geozone_longitude"] = "5.298"
+        preferences["map__geozone_radius_meters"] = 300
+
+        with enabled_plugins("ephios_map", "ephios_vehicles", "ephios_deviations"):
+            VehicleTracker.objects.filter(imei=self.car.sender).delete()
+            for hours_ago, lat, lon in ((4, 60.387, 5.298), (3, 60.5, 5.5), (0, 60.387, 5.298)):
+                fix(self.car.sender, now - timedelta(hours=hours_ago), lat, lon)
+            report_vehicles(None)
+            self.assertEqual(Deviation.objects.for_subject(self.car).count(), 1)
+            self.assertIn("Low fuel", Deviation.objects.for_subject(self.car).get().title)
+
+            fix(self.car.sender, now + timedelta(minutes=1), 60.5, 5.5)
+            report_vehicles(None)
+            titles = list(Deviation.objects.for_subject(self.car).values_list("title", flat=True))
+            self.assertTrue(any("Unregistered driving" in title for title in titles))

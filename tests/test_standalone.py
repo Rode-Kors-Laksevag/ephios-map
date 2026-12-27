@@ -14,10 +14,12 @@ from ephios.core.models import UserProfile
 from ephios.core.plugins import get_all_plugins
 from ephios.core.signals import register_group_permission_fields
 from ephios_map.config import (
+    geozone,
     get_vehicles_models,
     is_vehicles_enabled,
     map_default_center,
     map_default_zoom,
+    map_sea_tile_url,
     map_tile_attribution,
     map_tile_origin,
     map_tile_url,
@@ -28,6 +30,7 @@ from ephios_map.dynamic_preferences_registry import (
     DEFAULT_MAP_TILE_ATTRIBUTION,
     DEFAULT_MAP_TILE_URL,
     DEFAULT_MAP_ZOOM,
+    DEFAULT_SEA_TILE_URL,
 )
 from ephios_map.views import moment, point
 from tests.conftest import enabled_plugins
@@ -59,9 +62,11 @@ def test_leaflet_and_map_static_assets_are_bundled():
 def test_default_and_custom_map_preferences_and_csp_origin():
     assert map_tile_url() == DEFAULT_MAP_TILE_URL
     assert map_tile_attribution() == DEFAULT_MAP_TILE_ATTRIBUTION
+    assert map_sea_tile_url() == DEFAULT_SEA_TILE_URL
     assert map_default_center() == (DEFAULT_MAP_LATITUDE, DEFAULT_MAP_LONGITUDE)
     assert map_default_zoom() == DEFAULT_MAP_ZOOM
     assert map_tile_origin() == "https://tile.openstreetmap.org"
+    assert geozone() is None
 
     preferences = global_preferences_registry.manager()
     preferences["map__tile_url"] = "https://tiles.example.org:8443/topo/{z}/{x}/{y}.png"
@@ -114,9 +119,13 @@ def test_map_settings_view_and_settings_section_standalone():
         for field_name in (
             "map__tile_url",
             "map__tile_attribution",
+            "map__sea_tile_url",
             "map__default_latitude",
             "map__default_longitude",
             "map__default_zoom",
+            "map__geozone_latitude",
+            "map__geozone_longitude",
+            "map__geozone_radius_meters",
         ):
             assert f'name="{field_name}"'.encode() in response.content
 
@@ -128,9 +137,13 @@ def test_map_settings_view_and_settings_section_standalone():
                     "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png"
                 ),
                 "map__tile_attribution": "© Kartverket",
+                "map__sea_tile_url": "https://sea.example.org/{z}/{x}/{y}.png",
                 "map__default_latitude": "59.9139",
                 "map__default_longitude": "10.7522",
                 "map__default_zoom": "10",
+                "map__geozone_latitude": "60.387",
+                "map__geozone_longitude": "5.298",
+                "map__geozone_radius_meters": "500",
             },
         )
         assert post_response.status_code == 302
@@ -142,25 +155,35 @@ def test_map_settings_view_and_settings_section_standalone():
             == "https://cache.kartverket.no/v1/wmts/1.0.0/topo/default/webmercator/{z}/{y}/{x}.png"
         )
         assert preferences["map__tile_attribution"] == "© Kartverket"
+        assert map_sea_tile_url() == "https://sea.example.org/{z}/{x}/{y}.png"
         assert preferences["map__default_latitude"] == 59.9139
         assert preferences["map__default_longitude"] == 10.7522
         assert preferences["map__default_zoom"] == 10
+        assert preferences["map__geozone_latitude"] == "60.387"
+        assert preferences["map__geozone_longitude"] == "5.298"
+        assert preferences["map__geozone_radius_meters"] == 500
+        assert geozone() is not None
         assert map_default_center() == (59.9139, 10.7522)
         assert map_default_zoom() == 10
 
-        # Out-of-range latitude or zoom fails form validation without overwriting saved values.
+        # Out-of-range latitude, zoom, or geozone coordinate fails validation cleanly.
         invalid_response = client.post(
             settings_url,
             {
                 "map__tile_url": "https://tiles.example.org/{z}/{x}/{y}.png",
                 "map__tile_attribution": "",
+                "map__sea_tile_url": "",
                 "map__default_latitude": "999",
                 "map__default_longitude": "10.0",
                 "map__default_zoom": "25",
+                "map__geozone_latitude": "999",
+                "map__geozone_longitude": "5.298",
+                "map__geozone_radius_meters": "300",
             },
         )
         assert invalid_response.status_code == 200
         assert map_default_zoom() == 10
+        assert preferences["map__geozone_latitude"] == "60.387"
 
 
 def test_moment_and_point_helpers():
